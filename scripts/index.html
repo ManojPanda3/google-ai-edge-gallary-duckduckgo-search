@@ -13,12 +13,40 @@
        */
       async function searchDuckDuckGo(query) {
         const targetUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-        const url = `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`;
+        const proxies = [
+          (url) => `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
+          (url) => `https://corsproxy.io/?${encodeURIComponent(url)}` // Keeping as fallback although currently failing
+        ];
+
+        let html = "";
+        let lastError = null;
+
+        for (const proxyFn of proxies) {
+          const url = proxyFn(targetUrl);
+          try {
+            // Try up to 2 times per proxy for transient errors
+            for (let attempt = 1; attempt <= 2; attempt++) {
+              const res = await fetch(url);
+              if (res.ok) {
+                html = await res.text();
+                break;
+              }
+              if (res.status === 403 || res.status === 429) {
+                // Definitely blocked or throttled, try next proxy immediately
+                throw new Error(`Proxy returned ${res.status}`);
+              }
+            }
+            if (html) break;
+          } catch (e) {
+            lastError = e;
+            continue;
+          }
+        }
+
+        if (!html) {
+          throw new Error(`Failed to fetch search results after trying multiple proxies. Last error: ${lastError?.message || 'Unknown'}`);
+        }
         
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
-        
-        const html = await res.text();
         const parser = new DOMParser();
         const doc = parser.parseFromString(html, "text/html");
         
